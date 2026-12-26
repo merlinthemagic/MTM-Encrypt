@@ -35,12 +35,17 @@ class EC
 				"curve_name"		=> $curve
 		);
 		$res	= openssl_pkey_new($keyConf);
-		if (is_resource($res) === true) {
-			openssl_pkey_export($res, $pKey, $passPhrase);
-			openssl_free_key($res);
-			$rObj	= \MTM\Encrypt\Factories::getEC()->getPrivateKey($pKey);
-			$rObj->setPassPhrase($passPhrase);
-			return $rObj;
+		if (
+			$res instanceof \OpenSSLAsymmetricKey === true
+			|| is_resource($res) === true
+		) {
+			$valid	= openssl_pkey_export($res, $pKey, $passPhrase);
+			$this->freeKey($res);
+			if ($valid !== true) {
+				throw new \Exception("Failed to export private EC key: " . openssl_error_string());
+			}
+			//the exported key is already encrypted with the pass phrase
+			return \MTM\Encrypt\Factories::getEC()->getPrivateKey($pKey, $passPhrase);
 	
 		} else {
 			throw new \Exception("Invalid input: " . openssl_error_string());
@@ -63,11 +68,11 @@ class EC
 		//will duplicate the key
 		$res	= $this->getPrivateAsResource($keyObj);
 		$valid	= openssl_pkey_export($res, $pKey, null, array("config" => $this->getOpenSslPath()));
-		openssl_free_key($res);
+		$this->freeKey($res);
 		if ($valid === false) {
 			throw new \Exception("Failed to extract private");
 		} else {
-			return \MTM\Encrypt\Factories::getRSA()->getPrivateKey($pKey);
+			return \MTM\Encrypt\Factories::getEC()->getPrivateKey($pKey);
 		}
 	}
 	public function getEncryptedPrivateKey($keyObj, $newPassPhrase)
@@ -75,18 +80,18 @@ class EC
 		//will duplicate the key
 		$res      = $this->getPrivateAsResource($keyObj);
 		$valid	  = openssl_pkey_export($res, $pKey, $newPassPhrase);
-		openssl_free_key($res);
+		$this->freeKey($res);
 		if ($valid === false) {
 			throw new \Exception("Failed to extract private");
 		} else {
-			return \MTM\Encrypt\Factories::getRSA()->getPrivateKey($pKey, $newPassPhrase);
+			return \MTM\Encrypt\Factories::getEC()->getPrivateKey($pKey, $newPassPhrase);
 		}
 	}
 	public function getPrivateKeyDetail($keyObj)
 	{  
 	    $res      = $this->getPrivateAsResource($keyObj);
         $detail	  = openssl_pkey_get_details($res);
-        openssl_free_key($res);
+        $this->freeKey($res);
         if ($detail !== false) {
         	
             if (isset($detail["key"]) === false || strlen($detail["key"]) < 1) {
@@ -185,10 +190,20 @@ class EC
 		}
 		return $this->_sslCnfPath;
 	}
+	private function freeKey($res)
+	{
+		//PHP 8 returns keys as objects that free themselves, freeing by hand is deprecated there
+		if (is_resource($res) === true) {
+			openssl_free_key($res);
+		}
+	}
 	private function getPrivateAsResource($keyObj)
 	{
 	    $res	= openssl_pkey_get_private($keyObj->get(), $keyObj->getPassPhrase());
-	    if (is_resource($res) === true) {
+	    if (
+			$res instanceof \OpenSSLAsymmetricKey === true
+			|| is_resource($res) === true
+		) {
 	        return $res;
 	    } else {
 	        throw new \Exception("Failed to extract private key, maybe invalid pass phrase");
